@@ -592,6 +592,48 @@ def _avgpool2d_ops_fn(
     )
 
 
+def _adaptive_pool_window_sum(in_size: int, out_size: int) -> int:
+    # Adaptive pooling averages window i = [floor(i*L/O), ceil((i+1)*L/O))
+    # along each dimension, so windows can differ in size and overlap
+    return sum(
+        math.ceil((i + 1) * in_size / out_size) - (i * in_size) // out_size
+        for i in range(out_size)
+    )
+
+
+def _adaptiveavgpool1d_ops_fn(
+        module: nn.AdaptiveAvgPool1d,
+        input: Tuple[torch.Tensor],
+        output: torch.Tensor
+) -> int:
+    batch_size = 1 if input[0].ndim == 2 else input[0].size(0)
+    num_channels = input[0].size(-2)
+
+    # As in AvgPool1d, each output costs as many ops as its window has
+    # elements (window - 1 additions and one division)
+    return (
+        batch_size * num_channels
+        * _adaptive_pool_window_sum(input[0].size(-1), output.size(-1))
+    )
+
+
+def _adaptiveavgpool2d_ops_fn(
+        module: nn.AdaptiveAvgPool2d,
+        input: Tuple[torch.Tensor],
+        output: torch.Tensor
+) -> int:
+    batch_size = 1 if input[0].ndim == 3 else input[0].size(0)
+    num_channels = input[0].size(-3)
+
+    # Windows are rectangular, so their sizes summed over all outputs factor
+    # into the sums along each dimension
+    return (
+        batch_size * num_channels
+        * _adaptive_pool_window_sum(input[0].size(-2), output.size(-2))
+        * _adaptive_pool_window_sum(input[0].size(-1), output.size(-1))
+    )
+
+
 def _batchnorm1d_ops_fn(
         module: nn.BatchNorm1d,
         input: Tuple[torch.Tensor],
@@ -666,8 +708,10 @@ def get_default_ops_map() -> dict:
         # Pooling
         nn.AvgPool1d: _avgpool1d_ops_fn,
         nn.AvgPool2d: _avgpool2d_ops_fn,
+        nn.AdaptiveAvgPool1d: _adaptiveavgpool1d_ops_fn,
+        nn.AdaptiveAvgPool2d: _adaptiveavgpool2d_ops_fn,
         nn.AdaptiveMaxPool1d: _maxpool1d_ops_fn,
-        nn.AdaptiveAvgPool2d: _maxpool2d_ops_fn,
+        nn.AdaptiveMaxPool2d: _maxpool2d_ops_fn,
         nn.MaxPool1d: _maxpool1d_ops_fn,
         nn.MaxPool2d: _maxpool2d_ops_fn,
 
